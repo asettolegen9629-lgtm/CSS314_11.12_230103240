@@ -3,7 +3,7 @@ import hashlib
 import multiprocessing as mp
 import os
 import time
-from typing import Dict, List, Tuple
+from typing import Dict, Tuple
 
 from telemetry import (
     append_jsonl,
@@ -26,7 +26,10 @@ def _membw_worker(args: Tuple[int, int, int]) -> Tuple[int, str]:
         hashlib.sha256(f"{worker_seed_hex(worker_id)}:membw:{trial_idx}".encode()).hexdigest(),
         16,
     )
-    buf = array("Q", ((i * 11400714819323198485 + seed_int) & ((1 << 64) - 1)) for i in range(m_elems))
+    buf = array(
+        "Q",
+        (((i * 11400714819323198485 + seed_int) & ((1 << 64) - 1)) for i in range(m_elems)),
+    )
     mask = m_elems - 1 if (m_elems & (m_elems - 1)) == 0 else 0
     stride = 1315423911  # нечётный шаг для стресса кэша/DRAM
 

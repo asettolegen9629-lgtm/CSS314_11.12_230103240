@@ -6,7 +6,7 @@ from multiprocessing import shared_memory
 import os
 import random
 import time
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 
 from telemetry import (
     append_jsonl,
@@ -23,7 +23,9 @@ SOFTENING2 = 1e-4
 LOG_PATH = "logs/task4.jsonl"
 
 
-def _init_particles(n_particles: int, seed_str: str) -> Tuple[List[float], List[float], List[float], List[float], List[float], List[float], List[float]]:
+def _init_particles(
+    n_particles: int, seed_str: str
+) -> Tuple[List[float], List[float], List[float], List[float], List[float], List[float], List[float]]:
     seed_int = int(hashlib.sha256(seed_str.encode("utf-8")).hexdigest(), 16)
     rng = random.Random(seed_int)
     x = [rng.uniform(-1.0, 1.0) for _ in range(n_particles)]
@@ -36,7 +38,9 @@ def _init_particles(n_particles: int, seed_str: str) -> Tuple[List[float], List[
     return x, y, z, vx, vy, vz, m
 
 
-def _hash_state(x: List[float], y: List[float], z: List[float], vx: List[float], vy: List[float], vz: List[float]) -> str:
+def _hash_state(
+    x: List[float], y: List[float], z: List[float], vx: List[float], vy: List[float], vz: List[float]
+) -> str:
     h = hashlib.sha256()
     for arr in (x, y, z, vx, vy, vz):
         for v in arr:
@@ -44,7 +48,9 @@ def _hash_state(x: List[float], y: List[float], z: List[float], vx: List[float],
     return h.hexdigest()
 
 
-def _ipc_force_slice(args: Tuple[int, int, List[float], List[float], List[float], List[float]]) -> Tuple[int, int, int, List[float], List[float], List[float]]:
+def _ipc_force_slice(
+    args: Tuple[int, int, List[float], List[float], List[float], List[float]]
+) -> Tuple[int, int, int, List[float], List[float], List[float]]:
     start, end, x, y, z, m = args
     pid = os.getpid()
     n = len(x)
@@ -144,13 +150,13 @@ def run_nbody_ipc(p: int, n_particles: int, trial_idx: int) -> Dict:
 
 
 # --- SharedMemory + Barrier worker ---
-_SHM_NAME = ""
-_SHM_N = 0
-_SHM_BARRIER = None
-_SHM_Q = None
+_SHM_NAME: str = ""
+_SHM_N: int = 0
+_SHM_BARRIER: Any = None
+_SHM_Q: Any = None
 
 
-def _shm_worker_init(shm_name: str, n_particles: int, barrier: mp.Barrier, out_q: mp.Queue) -> None:
+def _shm_worker_init(shm_name: str, n_particles: int, barrier: Any, out_q: Any) -> None:
     global _SHM_NAME, _SHM_N, _SHM_BARRIER, _SHM_Q
     _SHM_NAME = shm_name
     _SHM_N = n_particles
@@ -158,14 +164,15 @@ def _shm_worker_init(shm_name: str, n_particles: int, barrier: mp.Barrier, out_q
     _SHM_Q = out_q
 
 
-def _shm_worker_loop(args: Tuple[int, int, int]) -> Tuple[int, List[float], List[float], List[float], List[float], List[float], List[float]]:
-    wid, start, end = args
+def _shm_worker_loop(
+    args: Tuple[int, int, int]
+) -> Tuple[int, List[float], List[float], List[float], List[float], List[float], List[float]]:
+    _, start, end = args
     pid = os.getpid()
     shm = shared_memory.SharedMemory(name=_SHM_NAME, create=False)
     buf = shm.buf
     n = _SHM_N
 
-    # Раскладка в буфере: x[n], y[n], z[n], m[n] (float64 = 8 байт каждое)
     off_x = 0
     off_y = n * 8
     off_z = n * 16
@@ -184,7 +191,6 @@ def _shm_worker_loop(args: Tuple[int, int, int]) -> Tuple[int, List[float], List
     y_s = [0.0] * (end - start)
     z_s = [0.0] * (end - start)
 
-    # Начальные скорости и координаты из shm
     arr_x.frombytes(buf[off_x : off_x + n * 8])
     arr_y.frombytes(buf[off_y : off_y + n * 8])
     arr_z.frombytes(buf[off_z : off_z + n * 8])
@@ -193,7 +199,7 @@ def _shm_worker_loop(args: Tuple[int, int, int]) -> Tuple[int, List[float], List
         y_s[k] = arr_y[start + k]
         z_s[k] = arr_z[start + k]
 
-    for step in range(STEPS):
+    for _ in range(STEPS):
         _SHM_BARRIER.wait()
         arr_x = array.array("d")
         arr_y = array.array("d")
@@ -224,9 +230,7 @@ def _shm_worker_loop(args: Tuple[int, int, int]) -> Tuple[int, List[float], List
             y_s[k] = yi + vy_s[k] * DT
             z_s[k] = zi + vz_s[k] * DT
 
-        # Записываем свой срез координат обратно в SharedMemory
-        slice_bytes = array.array("d", x_s).tobytes()
-        buf[off_x + start * 8 : off_x + end * 8] = slice_bytes
+        buf[off_x + start * 8 : off_x + end * 8] = array.array("d", x_s).tobytes()
         buf[off_y + start * 8 : off_y + end * 8] = array.array("d", y_s).tobytes()
         buf[off_z + start * 8 : off_z + end * 8] = array.array("d", z_s).tobytes()
         _SHM_BARRIER.wait()
@@ -335,7 +339,6 @@ def calibrate_n1() -> Tuple[int, float]:
         print(f"[calib task4] N1={n1} (25 steps) -> T1={dt:.2f}s (target ~{target}s)")
         if 145.0 <= dt <= 175.0:
             return n1, dt
-        # Время растёт примерно как N^2
         ratio = max(0.5, min(2.0, math.sqrt(target / max(dt, 0.05))))
         n1 = max(50, int(round(n1 * ratio)))
 
